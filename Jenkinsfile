@@ -8,6 +8,21 @@ pipeline {
 
     environment {
         PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        MAX_RETRIES = "3"
+        DELAY_RETRIES = "30"
+        DOCKER_REGISTRY = "docdon0007"
+        SERVICES = "user,ride,captain,gateway"
+    }
+
+    options {
+        timestamps()
+        timeout(time: 1, unit: "HOURS")
+        disableConcurrentBuilds()
+    }
+
+    parameters {
+        booleanParam(name: "SKIPS_TEST", defaultValue: true, description: "skip test stage")
+        booleanParam(name: "SKIPS_BUILD", defaultValue: true, description: "skip build stage")
     }
 
     stages {
@@ -21,38 +36,71 @@ pipeline {
         stage("Install Dependencies") {
             steps {
                 script {
-                    def services = ['user', 'ride', 'captain', 'gateway']
+                    def max_retries = env.MAX_RETRIES.toInteger()
+                    def delay = env.DELAY_RETRIES.toInteger()
+                    def services = env.SERVICES.split(',')
+                    def parallelSteps = [:]
+
                     for (service in services) {
-                        dir(service) {
-                            sh 'npm install'
+                        parallelSteps[service] = {
+                            dir(service) {
+                                retryWithDelay({
+                                    sh "npm install"
+                                }, max_retries, delay)
+                            }
                         }
                     }
+                    parallel parallelSteps
                 }
             }
         }
 
         stage("Build Services") {
+            when {
+                expression { params.SKIPS_BUILD == false }
+            }
             steps {
                 script {
-                    def services = ['user', 'ride', 'captain', 'gateway']
+                    def max_retries = env.MAX_RETRIES.toInteger()
+                    def delay = env.DELAY_RETRIES.toInteger()
+                    def services = env.SERVICES.split(',')
+                    def parallelSteps = [:]
+
                     for (service in services) {
-                        dir(service) {
-                            sh 'npm run build || echo "No build script"'
+                        parallelSteps[service] = {
+                            dir(service) {
+                                retryWithDelay({
+                                    sh "npm run build"
+                                }, max_retries, delay)
+                            }
                         }
                     }
+                    parallel parallelSteps
                 }
             }
         }
 
         stage("Run Tests") {
+            when {
+                expression { params.SKIPS_TEST == false }
+            }
             steps {
                 script {
-                    def services = ['user', 'ride', 'captain']
+                    def max_retries = env.MAX_RETRIES.toInteger()
+                    def delay = env.DELAY_RETRIES.toInteger()
+                    def services = env.SERVICES.split(',')
+                    def parallelSteps = [:]
+
                     for (service in services) {
-                        dir(service) {
-                            sh 'npm test'
+                        parallelSteps[service] = {
+                            dir(service) {
+                                retryWithDelay({
+                                    sh "npm test"
+                                }, max_retries, delay)
+                            }
                         }
                     }
+                    parallel parallelSteps
                 }
             }
         }
@@ -60,12 +108,21 @@ pipeline {
         stage("Create Artifact") {
             steps {
                 script {
-                    def services = ['user', 'ride', 'captain', 'gateway']
+                    def max_retries = env.MAX_RETRIES.toInteger()
+                    def delay = env.DELAY_RETRIES.toInteger()
+                    def services = env.SERVICES.split(',')
+                    def parallelSteps = [:]
+
                     for (service in services) {
-                        dir(service) {
-                            sh "zip -r ${service}.zip ."
+                        parallelSteps[service] = {
+                            dir(service) {
+                                retryWithDelay({
+                                    sh "zip -r ${service}.zip ."
+                                }, max_retries, delay)
+                            }
                         }
                     }
+                    parallel parallelSteps
                 }
             }
         }
@@ -76,32 +133,41 @@ pipeline {
             }
         }
 
-
         stage("Build Docker Image") {
             steps {
                 script {
-                    def services = ['user', 'ride', 'captain', 'gateway']
+                    def max_retries = env.MAX_RETRIES.toInteger()
+                    def delay = env.DELAY_RETRIES.toInteger()
+                    def services = env.SERVICES.split(',')
+                    def parallelSteps = [:]
+
                     for (service in services) {
-                        dir(service) {
-                            sh "docker build -t docdon0007/${service}:${env.BUILD_NUMBER} ."
+                        parallelSteps[service] = {
+                            dir(service) {
+                                retryWithDelay({
+                                    sh "docker build -t ${DOCKER_REGISTRY}/${service}:${env.BUILD_NUMBER} ."
+                                }, max_retries, delay)
+                            }
                         }
                     }
+                    parallel parallelSteps
                 }
             }
         }
-
 
         stage("Push to ECR") {
             steps {
                 withCredentials([[
                     $class: 'AmazonWebServicesCredentialsBinding',
                     credentialsId: 'aws-creds',
-                    accessKeyVariable: 'aws-access-key',
-                    secretKeyVariable: 'aws-secret-key'
+                    accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                    secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
                 ]]) {
 
                     script {
-                        def services = ['user', 'ride', 'captain', 'gateway']
+                        def services = env.SERVICES.split(',')
+                        def parallelSteps = [:]
+
                         def region = "us-east-1"
                         def accountId = "YOUR_AWS_ACCOUNT_ID"
 
@@ -110,11 +176,14 @@ pipeline {
                         """
 
                         for (service in services) {
-                            sh """
-                            docker tag docdon0007/${service}:${BUILD_NUMBER} ${accountId}.dkr.ecr.${region}.amazonaws.com/${service}:${BUILD_NUMBER}
-                            docker push ${accountId}.dkr.ecr.${region}.amazonaws.com/${service}:${BUILD_NUMBER}
-                            """
+                            parallelSteps[service] = {
+                                sh """
+                                docker tag ${DOCKER_REGISTRY}/${service}:${env.BUILD_NUMBER} ${accountId}.dkr.ecr.${region}.amazonaws.com/${service}:${env.BUILD_NUMBER}
+                                docker push ${accountId}.dkr.ecr.${region}.amazonaws.com/${service}:${env.BUILD_NUMBER}
+                                """
+                            }
                         }
+                        parallel parallelSteps
                     }
                 }
             }
@@ -150,11 +219,28 @@ pipeline {
                     $class: 'AmazonWebServicesCredentialsBinding',
                     credentialsId: 'aws-creds'
                 ]]) {
-
-                    sh '''
-                    aws eks --region us-east-1 update-kubeconfig --name my-cluster
-                    kubectl apply -f k8s/
-                    '''
+                    script {
+                        def max_retries = env.MAX_RETRIES.toInteger()
+                        def delay = env.DELAY_RETRIES.toInteger()
+                        def services = env.SERVICES.split(',')
+                        try{
+                        retryWithDelay({
+                            sh '''
+                            aws eks --region us-east-1 update-kubeconfig --name my-cluster
+                            kubectl apply -f k8s/
+                            '''
+                        }, max_retries, delay)
+                        for (service in services){
+                            sh "kubectl rollout status deployment/${service}"
+                        }
+                        }catch(Exception e){
+                          echo "Deployment failed starting rollback..."
+                          for(service in services){
+                            sh "kubectl rollout undo deployment/${service}"
+                          }
+                          error("Rollback executed due to failed")
+                        }
+                    }
                 }
             }
         }
@@ -166,13 +252,53 @@ pipeline {
         }
 
         success {
-            echo "Deployment successful"
-            sh "kubectl get pods"
+            sendSlackMessage("SUCCESS")
         }
 
         failure {
-            echo "Pipeline failed"
-            sh "kubectl get pods || true"
+        sendSlackMessage("FAILED")
+        }
+        unstable{
+            sendSlackMessage("UNSTABLE")
         }
     }
+}
+
+
+def retryWithDelay(closure body, int maxRetries, int delay) {
+    for (int attempt = 1; attempt <= maxRetries; attempt++) {
+        try {
+            body()
+            return
+        } catch (Exception e) {
+
+            echo "Attempt ${attempt}/${maxRetries} failed"
+
+            if (attempt == maxRetries) {
+                error("Failed after ${maxRetries} attempts")
+            }
+
+            echo "Waiting for ${delay} seconds before retry..."
+            sleep(time: delay, unit: "SECONDS")
+        }
+    }
+}
+
+
+def sendSlackMessage(String status){
+    color ="#36a64f" 
+    if (status == "FAILED"){
+        color =  
+    }else if(status == "UNSTABLE"){
+        color = 
+    }
+
+    slackSend(
+        channel: "#devops",
+        color: color ,
+        message: """ 
+        *${status}*: Job ${env.JOB_NAME} #${env.BUILD_NUMBER}
+        URL: ${env.BUILD_URL}
+        """
+    )   
 }

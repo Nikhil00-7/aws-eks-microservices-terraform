@@ -57,6 +57,24 @@ All infrastructure is provisioned using Terraform with modular design, enabling 
 
 * Highlight automated testing, Docker image versioning, and deployment steps
 
+* Key Features
+
+1) Fast execution using parallel processing for all services
+
+2) Retry mechanism with delay for handling transient failures
+
+3) Docker image versioning using build numbers
+
+4) Automated deployment to AWS EKS
+
+5) Automatic rollback on deployment failure
+
+6) Instant Slack alerts for success, failure, and unstable builds
+
+Designed to simulate real production CI/CD workflows
+Improves reliability, speed, and fault tolerance
+Ensures zero broken deployments with rollback support
+
 
 ## Prerequisites
 
